@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="LanChat.csproj" />
+  <Project Path="LanChat.Tests/LanChat.Tests.csproj" />
+</Solution>
