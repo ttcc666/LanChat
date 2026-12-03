@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using LanChat.Configuration;
 using LanChat.Services;
@@ -34,6 +35,19 @@ public static class ServiceCollectionExtensions
                 options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 options.ExpireTimeSpan = TimeSpan.FromDays(7);
                 options.SlidingExpiration = true;
+                options.Events.OnValidatePrincipal = ctx =>
+                {
+                    var security = ctx.HttpContext.RequestServices.GetRequiredService<SecurityOptions>();
+                    var userId = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                    var epoch = ctx.Principal?.FindFirstValue("lanchat_epoch");
+                    if (string.IsNullOrWhiteSpace(userId) ||
+                        security.IsUserRevoked(userId) ||
+                        !string.Equals(epoch, security.SessionEpoch, StringComparison.Ordinal))
+                    {
+                        ctx.RejectPrincipal();
+                    }
+                    return Task.CompletedTask;
+                };
                 options.Events.OnRedirectToLogin = ctx =>
                 {
                     ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;

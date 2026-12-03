@@ -255,6 +255,89 @@ public class LanChatSecurityAndTransferTests : IClassFixture<LanTestFactory>
     }
 
     [Fact]
+    public async Task RotatePin_InvalidatesGuestCookie_WhileHostRemainsAuthenticated()
+    {
+        var security = _factory.Services.GetRequiredService<SecurityOptions>();
+
+        var hostClient = _factory.CreateClient();
+        hostClient.DefaultRequestHeaders.Add("X-Test-Ip", "127.0.0.1");
+        var hostLogin = await hostClient.PostAsJsonAsync("/api/auth/login", new { pin = security.AccessPin });
+        hostLogin.EnsureSuccessStatusCode();
+
+        var guestClient = _factory.CreateClient();
+        var guestLogin = await guestClient.PostAsJsonAsync("/api/auth/login", new { pin = security.AccessPin });
+        guestLogin.EnsureSuccessStatusCode();
+
+        // 轮换前访客可正常访问受保护接口
+        var beforeRotate = await guestClient.GetAsync("/api/server-info");
+        Assert.Equal(HttpStatusCode.OK, beforeRotate.StatusCode);
+
+        // 主机刷新口令
+        var rotateResp = await hostClient.PostAsync("/api/admin/rotate-pin", null);
+        Assert.Equal(HttpStatusCode.OK, rotateResp.StatusCode);
+        var rotateJson = await rotateResp.Content.ReadFromJsonAsync<JsonElement>();
+        var newPin = rotateJson.GetProperty("pin").GetString()!;
+        Assert.Equal(6, newPin.Length);
+
+        // 主机自身会话仍然有效
+        var hostOverview = await hostClient.GetAsync("/api/admin/overview");
+        Assert.Equal(HttpStatusCode.OK, hostOverview.StatusCode);
+
+        // 访客旧 Cookie 应自动失效（/api/server-info 返回 401，/api/auth/status 返回 false）
+        var afterRotate = await guestClient.GetAsync("/api/server-info");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterRotate.StatusCode);
+        var guestStatus = await guestClient.GetFromJsonAsync<JsonElement>("/api/auth/status");
+        Assert.False(guestStatus.GetProperty("authenticated").GetBoolean());
+
+        // 访客使用新 PIN 重新登录后恢复访问
+        var relogin = await guestClient.PostAsJsonAsync("/api/auth/login", new { pin = newPin });
+        Assert.Equal(HttpStatusCode.OK, relogin.StatusCode);
+        var afterRelogin = await guestClient.GetAsync("/api/server-info");
+        Assert.Equal(HttpStatusCode.OK, afterRelogin.StatusCode);
+    }
+
+    [Fact]
+    public async Task ClearUploads_MarksChatMessagesAsCleared_AndDeletesFiles()
+    {
+        var security = _factory.Services.GetRequiredService<SecurityOptions>();
+        var store = _factory.Services.GetRequiredService<ChatStore>();
+
+        var hostClient = _factory.CreateClient();
+        hostClient.DefaultRequestHeaders.Add("X-Test-Ip", "127.0.0.1");
+        var hostLogin = await hostClient.PostAsJsonAsync("/api/auth/login", new { pin = security.AccessPin });
+        hostLogin.EnsureSuccessStatusCode();
+        var hostAuth = await hostLogin.Content.ReadFromJsonAsync<JsonElement>();
+        var hostUserId = hostAuth.GetProperty("userId").GetString()!;
+
+        store.RegisterConnection("conn_host_clear", hostUserId, "HostPC", "PC", "127.0.0.1");
+
+        // 上传一个测试文件到公共频道
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("hello clear test")), "file", "clear_me.txt");
+        var uploadResp = await hostClient.PostAsync("/api/upload", form);
+        uploadResp.EnsureSuccessStatusCode();
+        var uploadedMsg = await uploadResp.Content.ReadFromJsonAsync<ChatMessage>();
+        Assert.NotNull(uploadedMsg);
+        Assert.False(uploadedMsg!.IsFileCleared);
+        Assert.NotNull(uploadedMsg.StoredFileName);
+
+        // 主机一键清空临时存储
+        var clearResp = await hostClient.PostAsync("/api/admin/clear-uploads", null);
+        Assert.Equal(HttpStatusCode.OK, clearResp.StatusCode);
+
+        // 历史消息应已同步标记为已清理，下载链接已清除
+        var historyMsg = store.GetPublicHistory().First(m => m.Id == uploadedMsg.Id);
+        Assert.True(historyMsg.IsFileCleared);
+        Assert.Null(historyMsg.StoredFileName);
+        Assert.Null(historyMsg.FileUrl);
+        Assert.Null(historyMsg.DownloadUrl);
+
+        // 再请求原下载链接应返回 404
+        var dlResp = await hostClient.GetAsync(uploadedMsg.DownloadUrl);
+        Assert.Equal(HttpStatusCode.NotFound, dlResp.StatusCode);
+    }
+
+    [Fact]
     public async Task CertDownload_ReturnsValidCerBytes()
     {
         var client = _factory.CreateClient();

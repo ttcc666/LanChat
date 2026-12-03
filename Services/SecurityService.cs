@@ -12,6 +12,7 @@ public class SecurityOptions
     private readonly ConcurrentDictionary<string, DateTimeOffset> _blockedIps = new();
     private readonly ConcurrentDictionary<string, byte> _revokedUsers = new();
     private string _accessPin;
+    private string _sessionEpoch = Guid.NewGuid().ToString("N")[..12];
 
     public string AccessPin
     {
@@ -20,6 +21,17 @@ public class SecurityOptions
             lock (_pinLock)
             {
                 return _accessPin;
+            }
+        }
+    }
+
+    public string SessionEpoch
+    {
+        get
+        {
+            lock (_pinLock)
+            {
+                return _sessionEpoch;
             }
         }
     }
@@ -37,6 +49,7 @@ public class SecurityOptions
         lock (_pinLock)
         {
             _accessPin = GenerateRandomPin();
+            _sessionEpoch = Guid.NewGuid().ToString("N")[..12];
             return _accessPin;
         }
     }

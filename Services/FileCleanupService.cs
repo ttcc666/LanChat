@@ -1,3 +1,5 @@
+using LanChat.Configuration;
+
 namespace LanChat.Services;
 
 /// <summary>
@@ -14,13 +16,13 @@ public class FileCleanupService : BackgroundService
     public TimeSpan FileTtl => _fileTtl;
 
     public FileCleanupService(
-        IWebHostEnvironment env,
+        ServerRuntimeInfo runtimeInfo,
         ChatStore store,
         ILogger<FileCleanupService> logger)
     {
         _store = store;
         _logger = logger;
-        _uploadsDir = Path.Combine(env.ContentRootPath, "Uploads");
+        _uploadsDir = runtimeInfo.UploadsDir;
 
         var hours = double.TryParse(Environment.GetEnvironmentVariable("LANCHAT_FILE_TTL_HOURS"), out var envHours) && envHours > 0
             ? envHours
@@ -66,6 +68,7 @@ public class FileCleanupService : BackgroundService
                     var fileName = info.Name;
                     info.Delete();
                     _store.RemoveFileMeta(fileName);
+                    _store.MarkFileCleared(fileName);
                     deletedCount++;
                 }
                 else

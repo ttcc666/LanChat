@@ -33,6 +33,7 @@ public class ChatMessage
     public string? FileUrl { get; set; }
     public string? DownloadUrl { get; set; }
     public bool IsRecalled { get; set; }
+    public bool IsFileCleared { get; set; }
     public ReplyQuote? ReplyTo { get; init; }
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.Now;
 }

@@ -3,13 +3,18 @@ using LanChat.Endpoints;
 using LanChat.Extensions;
 using LanChat.Hubs;
 
+var cwd = Directory.GetCurrentDirectory();
+var isSourceDevRoot = File.Exists(Path.Combine(cwd, "LanChat.csproj")) &&
+                      Directory.Exists(Path.Combine(cwd, "wwwroot"));
+var contentRootPath = isSourceDevRoot ? cwd : AppContext.BaseDirectory;
+
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
-    ContentRootPath = AppContext.BaseDirectory
+    ContentRootPath = contentRootPath
 });
 
-var runtimeInfo = ServerRuntimeInfo.Initialize(AppContext.BaseDirectory);
+var runtimeInfo = ServerRuntimeInfo.Initialize(builder.Environment.ContentRootPath);
 
 builder.WebHost.ConfigureKestrel(options =>
 {

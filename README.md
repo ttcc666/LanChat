@@ -36,7 +36,15 @@ LanChat.slnx
 │   └── js/
 │       ├── icons.js                  # 统一线性黑白 SVG 图标库
 │       ├── utils.js                  # 消息格式化、代码高亮与通用工具
-│       └── app.js                    # SignalR 客户端、并发分片续传、语音、管理面板与 WebRTC
+│       ├── state.js                  # 全局状态、DOM 引用与 SignalR 连接实例
+│       ├── ui.js                     # 消息渲染、相册灯箱、搜索过滤与会话列表
+│       ├── auth.js                   # PIN 口令验证与 Cookie 会话检查
+│       ├── upload.js                 # 秒传、单文件直传、并发分片续传与 ZIP 打包
+│       ├── voice.js                  # 麦克风语音短消息录制
+│       ├── rtc.js                    # WebRTC 音视频通话与屏幕共享
+│       ├── p2p.js                    # WebRTC DataChannel 零磁盘流式直传与取消联动
+│       ├── admin.js                  # 本机主机管理员控制台逻辑
+│       └── main.js                   # ES Module 应用入口、SignalR 路由与事件绑定
 └── LanChat.Tests/
     ├── LanChat.Tests.csproj          # xUnit 自动化测试项目
     └── LanChatSecurityAndTransferTests.cs

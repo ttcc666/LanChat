@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LanChat.Configuration;
 using LanChat.Models;
 
 namespace LanChat.Services;
@@ -24,9 +25,9 @@ public class ChatStore
     private readonly Dictionary<string, List<ChatMessage>> _privateMessages = new();
     private readonly Dictionary<string, StoredFileMeta> _files = new(StringComparer.OrdinalIgnoreCase);
 
-    public ChatStore(IWebHostEnvironment env)
+    public ChatStore(ServerRuntimeInfo runtimeInfo)
     {
-        _uploadsDir = Path.Combine(env.ContentRootPath, "Uploads");
+        _uploadsDir = runtimeInfo.UploadsDir;
         _metaDir = Path.Combine(_uploadsDir, ".meta");
         Directory.CreateDirectory(_uploadsDir);
         Directory.CreateDirectory(_metaDir);
@@ -277,9 +278,53 @@ public class ChatStore
         lock (_lock)
         {
             _files.Clear();
+            foreach (var msg in _publicMessages)
+            {
+                MarkMessageFileCleared(msg);
+            }
+            foreach (var list in _privateMessages.Values)
+            {
+                foreach (var msg in list)
+                {
+                    MarkMessageFileCleared(msg);
+                }
+            }
         }
 
         return deleted;
+    }
+
+    public void MarkFileCleared(string storedFileName)
+    {
+        if (string.IsNullOrWhiteSpace(storedFileName))
+            return;
+
+        lock (_lock)
+        {
+            foreach (var msg in _publicMessages)
+            {
+                if (string.Equals(msg.StoredFileName, storedFileName, StringComparison.OrdinalIgnoreCase))
+                    MarkMessageFileCleared(msg);
+            }
+            foreach (var list in _privateMessages.Values)
+            {
+                foreach (var msg in list)
+                {
+                    if (string.Equals(msg.StoredFileName, storedFileName, StringComparison.OrdinalIgnoreCase))
+                        MarkMessageFileCleared(msg);
+                }
+            }
+        }
+    }
+
+    private static void MarkMessageFileCleared(ChatMessage msg)
+    {
+        if (msg.IsRecalled || string.IsNullOrWhiteSpace(msg.StoredFileName))
+            return;
+        msg.IsFileCleared = true;
+        msg.StoredFileName = null;
+        msg.FileUrl = null;
+        msg.DownloadUrl = null;
     }
 
     public List<UserSession> GetAllUsers()
@@ -360,14 +405,16 @@ public class ChatStore
             if (target is null || target.IsRecalled || string.Equals(target.Type, "system", StringComparison.Ordinal))
                 return null;
 
-            var preview = target.Type switch
-            {
-                "image" => $"[图片] {target.FileName ?? target.Content}",
-                "video" => $"[视频] {target.FileName ?? target.Content}",
-                "audio" => $"[音频] {target.FileName ?? target.Content}",
-                "file" => $"[文件] {target.FileName ?? target.Content}",
-                _ => target.Content
-            };
+            var preview = target.IsFileCleared
+                ? $"[已清理] {target.FileName ?? target.Content}"
+                : target.Type switch
+                {
+                    "image" => $"[图片] {target.FileName ?? target.Content}",
+                    "video" => $"[视频] {target.FileName ?? target.Content}",
+                    "audio" => $"[音频] {target.FileName ?? target.Content}",
+                    "file" => $"[文件] {target.FileName ?? target.Content}",
+                    _ => target.Content
+                };
 
             if (preview.Length > 100)
                 preview = preview[..100] + "…";

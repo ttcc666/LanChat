@@ -56,7 +56,11 @@ public static class AuthEndpoints
 
             security.RestoreUser(userId);
 
-            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, userId) };
+            var claims = new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, userId),
+                new Claim("lanchat_epoch", security.SessionEpoch)
+            };
             var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
             var principal = new ClaimsPrincipal(identity);
 

@@ -2,6 +2,8 @@ using System.Security.Claims;
 using LanChat.Hubs;
 using LanChat.Models;
 using LanChat.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.SignalR;
 
 namespace LanChat.Endpoints;
@@ -35,14 +37,56 @@ public static class AdminEndpoints
             });
         });
 
-        group.MapPost("/rotate-pin", (
+        group.MapPost("/rotate-pin", async (
             HttpContext httpContext,
-            SecurityOptions security) =>
+            ChatStore store,
+            SecurityOptions security,
+            IHubContext<ChatHub> hubContext) =>
         {
             if (!LanIpFilter.IsLoopback(httpContext.Connection.RemoteIpAddress))
                 return Results.Forbid();
 
             var newPin = security.RotatePin();
+            var hostUserId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!string.IsNullOrWhiteSpace(hostUserId))
+            {
+                var claims = new[]
+                {
+                    new Claim(ClaimTypes.NameIdentifier, hostUserId),
+                    new Claim("lanchat_epoch", security.SessionEpoch)
+                };
+                var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+                await httpContext.SignInAsync(
+                    CookieAuthenticationDefaults.AuthenticationScheme,
+                    new ClaimsPrincipal(identity),
+                    new AuthenticationProperties { IsPersistent = true });
+            }
+
+            var kickedAny = false;
+            foreach (var u in store.GetAllUsers())
+            {
+                if (string.Equals(u.UserId, hostUserId, StringComparison.Ordinal))
+                    continue;
+                if (u.IpAddress is "127.0.0.1" or "::1")
+                    continue;
+
+                var (_, connIds) = store.KickUser(u.UserId);
+                if (connIds.Count > 0)
+                {
+                    kickedAny = true;
+                    await hubContext.Clients.Clients(connIds).SendAsync("ForceDisconnected", new
+                    {
+                        reason = "主机管理员已刷新入场口令，请使用新口令重新验证",
+                        blocked = false
+                    });
+                }
+            }
+
+            if (kickedAny)
+            {
+                await hubContext.Clients.All.SendAsync("UsersUpdated", store.GetAllUsers());
+            }
+
             return Results.Ok(new { pin = newPin });
         });
 
@@ -99,14 +143,16 @@ public static class AdminEndpoints
             return Results.Ok(new { unblocked = true, ip = req.Ip.Trim() });
         });
 
-        group.MapPost("/clear-uploads", (
+        group.MapPost("/clear-uploads", async (
             HttpContext httpContext,
-            ChatStore store) =>
+            ChatStore store,
+            IHubContext<ChatHub> hubContext) =>
         {
             if (!LanIpFilter.IsLoopback(httpContext.Connection.RemoteIpAddress))
                 return Results.Forbid();
 
             var deletedCount = store.ClearAllUploads();
+            await hubContext.Clients.All.SendAsync("UploadsCleared", new { deletedCount });
             return Results.Ok(new { deletedCount });
         });
 

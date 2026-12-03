@@ -2244,3 +2244,37 @@ svg.icon-xl {
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.25);
 }
+
+/* ==================== P2P 独立进度条与已清理文件卡片 ==================== */
+.p2p-progress-wrap {
+  background: #f4f4f5;
+  border-top: 1px solid var(--border-strong);
+}
+
+.p2p-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #09090b;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.file-cleared-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  opacity: 0.72;
+  user-select: none;
+}
+
+.msg-row.self .file-cleared-card {
+  border-color: rgba(255, 255, 255, 0.28);
+}

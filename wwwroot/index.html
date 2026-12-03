@@ -253,6 +253,17 @@
         <button id="cancelUploadBtn" class="upload-cancel-btn" type="button">取消</button>
       </div>
 
+      <div id="p2pProgressWrap" class="upload-progress-wrap p2p-progress-wrap">
+        <span class="p2p-badge">P2P</span>
+        <span id="p2pLabel" class="upload-label">正在直传文件...</span>
+        <div class="progress-track">
+          <div id="p2pProgressFill" class="progress-fill"></div>
+        </div>
+        <span id="p2pMeta" class="upload-meta"></span>
+        <span id="p2pPercent" class="upload-percent">0%</span>
+        <button id="cancelP2pBtn" class="upload-cancel-btn" type="button">取消</button>
+      </div>
+
       <div id="voiceRecordBar" class="voice-record-bar">
         <div class="voice-record-status">
           <span class="record-dot"></span>
@@ -517,6 +528,24 @@
     </div>
   </div>
 
+  <!-- P2P 零磁盘直传接收确认弹窗 -->
+  <div id="incomingP2pModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:370px; text-align:center;">
+      <div class="auth-icon-wrap" style="margin-bottom:12px;">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        </svg>
+      </div>
+      <div id="incomingP2pTitle" style="font-size:16px; font-weight:700;">收到 P2P 直传文件</div>
+      <div id="incomingP2pDesc" style="font-size:13px; color:#52525b; margin-top:8px; line-height:1.55;"></div>
+      <div id="incomingP2pHint" style="font-size:12px; color:#71717a; margin-top:8px; line-height:1.5;"></div>
+      <div style="display:flex; gap:10px; justify-content:center; margin-top:20px;">
+        <button id="rejectP2pBtn" class="secondary-btn" type="button" style="flex:1;">拒绝</button>
+        <button id="acceptP2pBtn" class="send-btn" type="button" style="flex:1; height:38px; justify-content:center;">接收</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 实时音视频 / 屏幕共享通话舞台 -->
   <div id="callStageModal" class="modal-backdrop">
     <div class="call-stage-card">
@@ -548,8 +577,6 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="/lib/signalr/signalr.min.js"></script>
-  <script src="/js/icons.js"></script>
-  <script src="/js/utils.js"></script>
-  <script src="/js/app.js"></script>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

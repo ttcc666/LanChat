@@ -12,7 +12,9 @@ public class ChatHub(ChatStore store, SecurityOptions security) : Hub
     public override async Task OnConnectedAsync()
     {
         var uid = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.UserIdentifier;
-        if (!string.IsNullOrWhiteSpace(uid) && security.IsUserRevoked(uid))
+        var epoch = Context.User?.FindFirstValue("lanchat_epoch");
+        if ((!string.IsNullOrWhiteSpace(uid) && security.IsUserRevoked(uid)) ||
+            !string.Equals(epoch, security.SessionEpoch, StringComparison.Ordinal))
         {
             Context.Abort();
             return;
@@ -23,8 +25,9 @@ public class ChatHub(ChatStore store, SecurityOptions security) : Hub
     public async Task<RegisterResponse> RegisterUser(string displayName, string deviceType)
     {
         var userId = GetAuthenticatedUserId();
-        if (security.IsUserRevoked(userId))
-            throw new HubException("当前会话已被主机管理员移除，请重新输入口令登录");
+        var epoch = Context.User?.FindFirstValue("lanchat_epoch");
+        if (security.IsUserRevoked(userId) || !string.Equals(epoch, security.SessionEpoch, StringComparison.Ordinal))
+            throw new HubException("当前会话已失效或已被移除，请重新输入口令登录");
 
         var ip = GetClientIp();
         var isHost = LanIpFilter.IsLoopback(Context.GetHttpContext()?.Connection.RemoteIpAddress);
@@ -371,6 +374,24 @@ public class ChatHub(ChatStore store, SecurityOptions security) : Hub
             Accepted: accepted,
             Reason: reason
         ));
+    }
+
+    public async Task CancelP2pFile(string transferId, string targetUserId, string? reason = null)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null || string.IsNullOrWhiteSpace(transferId) || string.IsNullOrWhiteSpace(targetUserId))
+            return;
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            return;
+
+        await Clients.Clients(targetConns).SendAsync("P2pFileCancelled", new
+        {
+            transferId,
+            senderId = sender.UserId,
+            reason = reason ?? "对方已取消传输"
+        });
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
