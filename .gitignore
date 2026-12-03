@@ -1,0 +1,72 @@
+# ================================
+# .NET / ASP.NET Core 构建与发布产物
+# ================================
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Pp]ublish/
+out/
+artifacts/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# 测试与覆盖率
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# ================================
+# 项目运行时数据（上传文件与元数据）
+# ================================
+Uploads/
+
+# ================================
+# 日志与本地配置
+# ================================
+[Ll]og/
+[Ll]ogs/
+*.log
+.env
+.env.*
+appsettings.Local.json
+appsettings.*.local.json
+secrets.json
+
+# ================================
+# IDE 与编辑器
+# ================================
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.sln.iml
+*.swp
+*.swo
+*~
+
+# ================================
+# 操作系统生成文件
+# ================================
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
