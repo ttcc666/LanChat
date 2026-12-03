@@ -1,0 +1,17 @@
+{
+  "name": "LanChat · 局域网实时通讯",
+  "short_name": "LanChat",
+  "description": "免安装的极简黑白风局域网实时聊天与大文件传输工具",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

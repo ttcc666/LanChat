@@ -7,12 +7,27 @@ using Microsoft.AspNetCore.SignalR;
 namespace LanChat.Hubs;
 
 [Authorize]
-public class ChatHub(ChatStore store) : Hub
+public class ChatHub(ChatStore store, SecurityOptions security) : Hub
 {
+    public override async Task OnConnectedAsync()
+    {
+        var uid = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.UserIdentifier;
+        if (!string.IsNullOrWhiteSpace(uid) && security.IsUserRevoked(uid))
+        {
+            Context.Abort();
+            return;
+        }
+        await base.OnConnectedAsync();
+    }
+
     public async Task<RegisterResponse> RegisterUser(string displayName, string deviceType)
     {
         var userId = GetAuthenticatedUserId();
+        if (security.IsUserRevoked(userId))
+            throw new HubException("当前会话已被主机管理员移除，请重新输入口令登录");
+
         var ip = GetClientIp();
+        var isHost = LanIpFilter.IsLoopback(Context.GetHttpContext()?.Connection.RemoteIpAddress);
         var (self, isBrandNew) = store.RegisterConnection(
             Context.ConnectionId,
             userId,
@@ -39,7 +54,8 @@ public class ChatHub(ChatStore store) : Hub
         return new RegisterResponse(
             Self: self,
             Users: allUsers,
-            PublicHistory: store.GetPublicHistory()
+            PublicHistory: store.GetPublicHistory(),
+            IsHost: isHost
         );
     }
 
@@ -71,7 +87,7 @@ public class ChatHub(ChatStore store) : Hub
         return updated;
     }
 
-    public async Task SendPublicMessage(string content)
+    public async Task SendPublicMessage(string content, string? replyToId = null)
     {
         var sender = store.GetUserByConnection(Context.ConnectionId);
         if (sender is null)
@@ -83,6 +99,8 @@ public class ChatHub(ChatStore store) : Hub
         if (cleanText.Length > 4000)
             cleanText = cleanText[..4000];
 
+        var replyQuote = store.FindReplyQuote(replyToId, sender.UserId, null);
+
         var msg = new ChatMessage
         {
             SenderId = sender.UserId,
@@ -90,14 +108,15 @@ public class ChatHub(ChatStore store) : Hub
             SenderDevice = sender.DeviceType,
             ReceiverId = null,
             Type = "text",
-            Content = cleanText
+            Content = cleanText,
+            ReplyTo = replyQuote
         };
 
         store.AddPublicMessage(msg);
         await Clients.All.SendAsync("ReceiveMessage", msg);
     }
 
-    public async Task SendPrivateMessage(string targetUserId, string content)
+    public async Task SendPrivateMessage(string targetUserId, string content, string? replyToId = null)
     {
         var sender = store.GetUserByConnection(Context.ConnectionId);
         if (sender is null)
@@ -115,6 +134,8 @@ public class ChatHub(ChatStore store) : Hub
         if (cleanText.Length > 4000)
             cleanText = cleanText[..4000];
 
+        var replyQuote = store.FindReplyQuote(replyToId, sender.UserId, target.UserId);
+
         var msg = new ChatMessage
         {
             SenderId = sender.UserId,
@@ -122,7 +143,8 @@ public class ChatHub(ChatStore store) : Hub
             SenderDevice = sender.DeviceType,
             ReceiverId = target.UserId,
             Type = "text",
-            Content = cleanText
+            Content = cleanText,
+            ReplyTo = replyQuote
         };
 
         store.AddPrivateMessage(msg);
@@ -135,6 +157,41 @@ public class ChatHub(ChatStore store) : Hub
         if (recipientConns.Count > 0)
         {
             await Clients.Clients(recipientConns).SendAsync("ReceiveMessage", msg);
+        }
+    }
+
+    public async Task RecallMessage(string messageId)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null)
+            throw new HubException("会话未就绪，请刷新重连");
+
+        var (success, error, msg, _) = store.RecallMessage(messageId, sender.UserId);
+        if (!success || msg is null)
+            throw new HubException(error ?? "撤回失败");
+
+        var notice = new RecallNotification(
+            MessageId: msg.Id,
+            ReceiverId: msg.ReceiverId,
+            SenderId: msg.SenderId,
+            SenderName: msg.SenderName
+        );
+
+        if (string.IsNullOrWhiteSpace(msg.ReceiverId))
+        {
+            await Clients.All.SendAsync("MessageRecalled", notice);
+        }
+        else
+        {
+            var recipientConns = store.GetConnectionIds(msg.SenderId)
+                .Concat(store.GetConnectionIds(msg.ReceiverId))
+                .Distinct()
+                .ToList();
+
+            if (recipientConns.Count > 0)
+            {
+                await Clients.Clients(recipientConns).SendAsync("MessageRecalled", notice);
+            }
         }
     }
 
@@ -175,6 +232,145 @@ public class ChatHub(ChatStore store) : Hub
                 });
             }
         }
+    }
+
+    // ==================== WebRTC 局域网 P2P 信令 ====================
+
+    public async Task InviteCall(string callId, string targetUserId, string mode)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId)
+            ?? throw new HubException("会话未就绪，请刷新重连");
+
+        if (string.IsNullOrWhiteSpace(callId) || string.IsNullOrWhiteSpace(targetUserId))
+            throw new HubException("通话参数无效");
+
+        if (string.Equals(targetUserId, sender.UserId, StringComparison.Ordinal))
+            throw new HubException("不能向自己发起通话");
+
+        var normalizedMode = mode is "audio" or "video" or "screen" ? mode : "audio";
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            throw new HubException("对方当前不在线，无法发起通话");
+
+        var invite = new RtcCallInvite(
+            CallId: callId,
+            CallerId: sender.UserId,
+            CallerName: sender.DisplayName,
+            CallerDevice: sender.DeviceType,
+            Mode: normalizedMode
+        );
+        await Clients.Clients(targetConns).SendAsync("RtcCallInvite", invite);
+    }
+
+    public async Task RespondCall(string callId, string targetUserId, bool accepted, string? reason = null)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null || string.IsNullOrWhiteSpace(callId) || string.IsNullOrWhiteSpace(targetUserId))
+            return;
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            return;
+
+        var resp = new RtcCallResponse(
+            CallId: callId,
+            ResponderId: sender.UserId,
+            ResponderName: sender.DisplayName,
+            Accepted: accepted,
+            Reason: reason
+        );
+        await Clients.Clients(targetConns).SendAsync("RtcCallResponse", resp);
+    }
+
+    public async Task SendRtcSignal(string callId, string targetUserId, string signalType, string payloadJson)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null || string.IsNullOrWhiteSpace(callId) || string.IsNullOrWhiteSpace(targetUserId))
+            return;
+
+        if (signalType is not ("offer" or "answer" or "ice" or "renegotiate"))
+            return;
+
+        if (string.IsNullOrEmpty(payloadJson) || payloadJson.Length > 200_000)
+            return;
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            return;
+
+        var packet = new RtcSignalPacket(
+            CallId: callId,
+            SenderId: sender.UserId,
+            SignalType: signalType,
+            PayloadJson: payloadJson
+        );
+        await Clients.Clients(targetConns).SendAsync("RtcSignal", packet);
+    }
+
+    public async Task EndCall(string callId, string targetUserId, string? reason = null)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null || string.IsNullOrWhiteSpace(callId) || string.IsNullOrWhiteSpace(targetUserId))
+            return;
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            return;
+
+        var ended = new RtcCallEnded(
+            CallId: callId,
+            SenderId: sender.UserId,
+            Reason: reason ?? "hangup"
+        );
+        await Clients.Clients(targetConns).SendAsync("RtcCallEnded", ended);
+    }
+
+    // ==================== WebRTC DataChannel 零磁盘文件直传信令 ====================
+
+    public async Task InviteP2pFile(string transferId, string targetUserId, string fileName, long fileSize)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId)
+            ?? throw new HubException("会话未就绪，请刷新重连");
+
+        if (string.IsNullOrWhiteSpace(transferId) || string.IsNullOrWhiteSpace(targetUserId) || fileSize <= 0)
+            throw new HubException("直传参数无效");
+
+        if (string.Equals(targetUserId, sender.UserId, StringComparison.Ordinal))
+            throw new HubException("不能向自己发起 P2P 直传");
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            throw new HubException("对方当前不在线，无法发起 P2P 直传");
+
+        var cleanName = Path.GetFileName(fileName);
+        if (string.IsNullOrWhiteSpace(cleanName))
+            cleanName = "file";
+
+        await Clients.Clients(targetConns).SendAsync("P2pFileInvite", new P2pFileInvite(
+            TransferId: transferId,
+            CallerId: sender.UserId,
+            CallerName: sender.DisplayName,
+            FileName: cleanName,
+            FileSize: fileSize
+        ));
+    }
+
+    public async Task RespondP2pFile(string transferId, string targetUserId, bool accepted, string? reason = null)
+    {
+        var sender = store.GetUserByConnection(Context.ConnectionId);
+        if (sender is null || string.IsNullOrWhiteSpace(transferId) || string.IsNullOrWhiteSpace(targetUserId))
+            return;
+
+        var targetConns = store.GetConnectionIds(targetUserId);
+        if (targetConns.Count == 0)
+            return;
+
+        await Clients.Clients(targetConns).SendAsync("P2pFileResponse", new P2pFileResponse(
+            TransferId: transferId,
+            ResponderId: sender.UserId,
+            Accepted: accepted,
+            Reason: reason
+        ));
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

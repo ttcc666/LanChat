@@ -7,6 +7,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="LanChat.Tests\**" />
+    <Content Remove="LanChat.Tests\**" />
+    <None Remove="LanChat.Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 

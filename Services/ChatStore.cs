@@ -182,6 +182,106 @@ public class ChatStore
         }
     }
 
+    public (UserSession? User, IReadOnlyList<string> ConnectionIds) KickUser(string userId)
+    {
+        lock (_lock)
+        {
+            var conns = _userConnections.TryGetValue(userId, out var connSet)
+                ? connSet.ToList()
+                : [];
+
+            foreach (var connId in conns)
+            {
+                _connectionToUser.Remove(connId);
+            }
+            _userConnections.Remove(userId);
+
+            if (_users.TryGetValue(userId, out var session))
+            {
+                session.IsOnline = false;
+                session.LastSeenAt = DateTimeOffset.Now;
+                return (CloneSession(session), conns);
+            }
+            return (null, conns);
+        }
+    }
+
+    public (int FileCount, long TotalBytes, int ChunkSessions) GetUploadStats()
+    {
+        var fileCount = 0;
+        long totalBytes = 0;
+        var chunkSessions = 0;
+
+        if (Directory.Exists(_uploadsDir))
+        {
+            foreach (var f in Directory.EnumerateFiles(_uploadsDir))
+            {
+                try
+                {
+                    totalBytes += new FileInfo(f).Length;
+                    fileCount++;
+                }
+                catch { }
+            }
+        }
+
+        var chunksDir = Path.Combine(_uploadsDir, ".chunks");
+        if (Directory.Exists(chunksDir))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(chunksDir))
+            {
+                chunkSessions++;
+                foreach (var f in Directory.EnumerateFiles(dir))
+                {
+                    try { totalBytes += new FileInfo(f).Length; } catch { }
+                }
+            }
+        }
+
+        return (fileCount, totalBytes, chunkSessions);
+    }
+
+    public int ClearAllUploads()
+    {
+        var deleted = 0;
+        if (Directory.Exists(_uploadsDir))
+        {
+            foreach (var f in Directory.EnumerateFiles(_uploadsDir))
+            {
+                try
+                {
+                    File.Delete(f);
+                    deleted++;
+                }
+                catch { }
+            }
+        }
+
+        if (Directory.Exists(_metaDir))
+        {
+            foreach (var mf in Directory.EnumerateFiles(_metaDir, "*.json"))
+            {
+                try { File.Delete(mf); } catch { }
+            }
+        }
+
+        var chunksDir = Path.Combine(_uploadsDir, ".chunks");
+        if (Directory.Exists(chunksDir))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(chunksDir))
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        lock (_lock)
+        {
+            _files.Clear();
+        }
+
+        return deleted;
+    }
+
     public List<UserSession> GetAllUsers()
     {
         lock (_lock)
@@ -245,6 +345,102 @@ public class ChatStore
         }
     }
 
+    public ReplyQuote? FindReplyQuote(string? replyToId, string requesterId, string? targetUserId)
+    {
+        if (string.IsNullOrWhiteSpace(replyToId))
+            return null;
+
+        lock (_lock)
+        {
+            List<ChatMessage>? list = string.IsNullOrWhiteSpace(targetUserId)
+                ? _publicMessages
+                : (_privateMessages.TryGetValue(GetPairKey(requesterId, targetUserId), out var priv) ? priv : null);
+
+            var target = list?.FirstOrDefault(m => string.Equals(m.Id, replyToId, StringComparison.Ordinal));
+            if (target is null || target.IsRecalled || string.Equals(target.Type, "system", StringComparison.Ordinal))
+                return null;
+
+            var preview = target.Type switch
+            {
+                "image" => $"[图片] {target.FileName ?? target.Content}",
+                "video" => $"[视频] {target.FileName ?? target.Content}",
+                "audio" => $"[音频] {target.FileName ?? target.Content}",
+                "file" => $"[文件] {target.FileName ?? target.Content}",
+                _ => target.Content
+            };
+
+            if (preview.Length > 100)
+                preview = preview[..100] + "…";
+
+            return new ReplyQuote(target.Id, target.SenderName, target.Type, preview);
+        }
+    }
+
+    public (bool Success, string? Error, ChatMessage? Message, string? StoredFileName) RecallMessage(string messageId, string requesterId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+            return (false, "消息不存在", null, null);
+
+        ChatMessage? found = null;
+        string? storedFileToRemove = null;
+
+        lock (_lock)
+        {
+            found = _publicMessages.FirstOrDefault(m => string.Equals(m.Id, messageId, StringComparison.Ordinal));
+
+            if (found is null)
+            {
+                foreach (var kv in _privateMessages)
+                {
+                    var match = kv.Value.FirstOrDefault(m => string.Equals(m.Id, messageId, StringComparison.Ordinal));
+                    if (match is not null)
+                    {
+                        found = match;
+                        break;
+                    }
+                }
+            }
+
+            if (found is null)
+                return (false, "消息已过期或不存在", null, null);
+
+            if (!string.Equals(found.SenderId, requesterId, StringComparison.Ordinal))
+                return (false, "只能撤回自己发送的消息", null, null);
+
+            if (found.IsRecalled)
+                return (false, "该消息已撤回", null, null);
+
+            storedFileToRemove = found.StoredFileName;
+            found.IsRecalled = true;
+            found.Content = $"「{found.SenderName}」撤回了一条消息";
+            found.FileName = null;
+            found.FileSize = null;
+            found.StoredFileName = null;
+            found.FileUrl = null;
+            found.DownloadUrl = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(storedFileToRemove))
+        {
+            RemoveFileMeta(storedFileToRemove);
+            try
+            {
+                var safeName = Path.GetFileName(storedFileToRemove);
+                var filePath = Path.Combine(_uploadsDir, safeName);
+                if (File.Exists(filePath))
+                {
+                    File.Delete(filePath);
+                }
+            }
+            catch
+            {
+                // 忽略磁盘文件删除异常
+            }
+        }
+
+        return (true, null, found, storedFileToRemove);
+    }
+
     public void RegisterFile(StoredFileMeta meta)
     {
         lock (_lock)
@@ -270,6 +466,35 @@ public class ChatStore
         {
             return _files.TryGetValue(storedFileName, out var meta) ? meta : null;
         }
+    }
+
+    public StoredFileMeta? FindFileByHash(string sha256, long expectedSize)
+    {
+        if (string.IsNullOrWhiteSpace(sha256) || expectedSize <= 0)
+            return null;
+
+        var normalized = sha256.Trim().ToLowerInvariant();
+        List<StoredFileMeta> candidates;
+        lock (_lock)
+        {
+            candidates = _files.Values
+                .Where(m => string.Equals(m.Sha256, normalized, StringComparison.OrdinalIgnoreCase) &&
+                            (m.FileSize == 0 || m.FileSize == expectedSize))
+                .ToList();
+        }
+
+        foreach (var meta in candidates)
+        {
+            var safeName = Path.GetFileName(meta.StoredFileName);
+            var fullPath = Path.Combine(_uploadsDir, safeName);
+            if (File.Exists(fullPath))
+            {
+                var info = new FileInfo(fullPath);
+                if (info.Length == expectedSize)
+                    return meta;
+            }
+        }
+        return null;
     }
 
     public void RemoveFileMeta(string storedFileName)

@@ -91,6 +91,27 @@ public class FileCleanupService : BackgroundService
 
         _store.CleanupOrphanMetadata();
 
+        var chunksDir = Path.Combine(_uploadsDir, ".chunks");
+        if (Directory.Exists(chunksDir))
+        {
+            var chunkExpireBeforeUtc = DateTime.UtcNow.AddHours(-6);
+            foreach (var dir in Directory.EnumerateDirectories(chunksDir))
+            {
+                try
+                {
+                    var dirInfo = new DirectoryInfo(dir);
+                    if (dirInfo.LastWriteTimeUtc < chunkExpireBeforeUtc)
+                    {
+                        dirInfo.Delete(recursive: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "清理过期分片目录失败: {Dir}", dir);
+                }
+            }
+        }
+
         return deletedCount;
     }
 }
